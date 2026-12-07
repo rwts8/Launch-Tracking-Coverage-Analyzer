@@ -77,6 +77,36 @@ loop. The visualization layer turns those functions into Cesium entities,
 camera controls, and the overlay. Because both layers call the same functions,
 the live links and the access report always agree.
 
+```mermaid
+flowchart LR
+  subgraph Model["Mission model (pure math)"]
+    R["rocketAt(t)<br/>ascent profile"]
+    CT["CelesTrak GP API<br/>OMM JSON (2 h cache)"]
+    L["satFromOMM()<br/>SGP4 TEME → fixed"]
+    W["nextPass()<br/>ISS launch window → T0"]
+    CT --> L --> W
+    A["ASSETS[]<br/>at(t), ok(p,q)"]
+    V["clearLOS / elevationDeg"]
+    REP["accessReport()<br/>1 s steps"]
+    R --> REP
+    A --> REP
+    V --> A
+    L --> A
+  end
+  subgraph Viz["Visualization layer"]
+    E1["Models: rocket, satellite, ground station"]
+    E2["Path entities: ascent, ISS orbit"]
+    E3["Polyline entities: links (CallbackProperty)"]
+    E4["Label entities"]
+    CAM["Camera buttons"]
+    UI["Overlay: live readout + report table"]
+  end
+  R --> E1 & E2 & E3
+  A --> E3 & UI
+  REP --> UI
+  T["Cesium World Terrain + imagery"] --> Viz
+```
+
 The requirements are met as follows.
 
 | Requirement | Implementation |
