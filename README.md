@@ -129,8 +129,8 @@ mask, 2,000 km LEO sensor range):
 |---|---|---|---|---|
 | MILA (Merritt Island) | 25 | 501 | 477 | 1,167 |
 | Bermuda | 416 | 540 | 125 | 1,074 |
-| TDRS East (GEO 41°W) dependent on run
-| LEO tracker (550 km) dependent on run
+| TDRS East (GEO 41°W) | dependent on run
+| LEO tracker (550 km) | dependent on run
 
 At least one asset sees the vehicle for the entirity of the ascent of the ascent.
 
