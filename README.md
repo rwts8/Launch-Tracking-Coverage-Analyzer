@@ -1,38 +1,42 @@
-# Launch-Tracking-Coverage-Analyzer
+# Launch Tracking Coverage Analyzer
 
 Author: Ryan Washington · VT AOE 5984 CesiumJS Midterm
 
-## Introduction 
+## Project Summary
 
 The Application is a Cesium software to track a simualted rocket Launch 
 as it ascends from Launch Complex 39A at Cape Canaveral and evaluate, second by
 second, with tracking assets can see the vehicle. The software models 2 grounds
-and and multiple real satellites integrated through API from Celest track. satellites
+and multiple real satellites integrated through API from CelestTrack. Satellites
 are propegates using SGP4 of the current orbital elements. The link 
-to each tracking device is shown, with it being green when the link is open and red 
+to each tracking device is shown, from green when the link is close, to yellow when far, and red 
 when the link is blocked. An access report page is shown on screen as computes live 
 as the software runs. 
 
+To see an example of the Project you go to Github to see 
+screenshots: https://github.com/rwts8/Launch-Tracking-Coverage-Analyzer
+or watch a video example: https://youtu.be/rgujnZiROFw
 
-
-## Motivation
+## Motivation and Goals
 
 Being able to track a rocket during the entirity of its ascent is something that is
 critial for any rocket launch. Monitioring helps ensure the rocket is performing 
-optimaly, relaying data, and staying on its flight path. Knowing before lauch when each
+optimaly, relaying data, and staying on its flight path. Knowing before launch when each
 object set to track the launch gains and loses access to the rocket is crucilaly to ensure 
-there are no gaps. For actual launch orginizations, like NASA, they have complicated
+there are no gaps. For actual launch orginizations, like NASA, have complicated
 software tools to calcualte access, and ensure a rocket is being tracked. For more 
 ameteur work you can use a software like STK, which can be more complicate to use, 
-interpret, and share. The purpise of this is to comprimise on the flexibility of something
+interpret, and share. The purpose of this is to comprimise on the flexibility of something
 STK uses in exhcnage fore ease of use. 
 
-## Background
+## Background and Overview 
 
 **Launch tracking.** As a rocket ascend it needs to be constanly trackded.
 Historically this was done by NASA out of Merritt Island (MILA) and Bermuda, which
 are the 2 ground station used. Today NASA uses satellites in GEO, while companies
-like Space X can track there launchs using there large LEO satellite constellation.
+like Space X can track there launchs using there large LEO satellite constellation. These 
+will all be used to combination in my application to get full coverage during the launch,
+from multiple points. 
 
 **Visibility.** A ground station can track the vehicle only when
 the vehicle is above the station's elevation mask. Here a 5 degree limit is used to simulate this mask.
@@ -42,9 +46,10 @@ For the satellites, a link is open when the straight line
 between the rocket and the satellite does not pass through the Earth. For a Geo satellite
 this is always connected during the duriation of the simulation. To simualted the 
 potetially weaker arrays in a LEO constellation satellite, a 2000km limt was put in for 
-the LEO traking satellite
+the ISS tracking the launch. The strength of the the link(based on distance) also changes the visible
+color of the link in the software.
 
-**Orbit data and Propogation** When the application loads it request teh orbila elemnts from
+**Orbit data and Propogation** When the application loads it request the orbital elements from
 CelesTrak's public API in the OMM json formmat. This format is used to keep up with celestrak's
 current API uses. The Sattellite being taken from CelesTrack are the ISS(LEO tracker), and the NASA's
 TDRS relay satllite that can see the Cape during the compute lauch window. 
@@ -112,9 +117,10 @@ The requirements are met as follows.
 |---|---|
 | Three 3D models | `models/rocket.glb`, `models/satellite.glb`, `models/groundstation.glb` |
 | Terrain / imagery | Cesium World Terrain (`Cesium.Terrain.fromWorldTerrain()`) with the default ion imagery |
-| Three entity types | Model, path (ascent and LEO orbit), polyline (tracking links), and label entities |
-| Camera controls, different method each | Rocket: `viewer.trackedEntity`; LEO tracker: `viewer.flyTo`; TDRS: `viewer.zoomTo`; MILA: `camera.lookAt`; Bermuda: `camera.setView` |
+| Camera controls, different method each | Rocket: `viewer.trackedEntity`; ISS: `viewer.flyTo`; TDRS Relay Constelation: `viewer.zoomTo`; MILA: `camera.lookAt`; Bermuda: `camera.setView` |
 | Space mission analysis | Ascent access report: AOS, LOS, maximum range, and total coverage |
+| Intuitive UI | Scenario sliders for launch azimuth, liftoff time, ground elevation mask, and number of tracking satellites; every change recomputes the trajectory, scene, and access report |
+| API integration, time-dynamic data | CelesTrak GP API (OMM JSON) propagated with SGP4 (satellite.js) into `SampledPositionProperty` samples every 20 s |
 
 The rocket uses a `SampledPositionProperty` with Lagrange interpolation and a
 `VelocityOrientationProperty`, so the model pitches over as it climbs. Link
@@ -136,10 +142,15 @@ distance from the Cape. If a satellite is disbaled by the sliders, its camera is
    python3 -m http.server 8000
    # then browse to http://localhost:8000/midterm.html
    ```
-4. The clock starts at liftoff (2026-12-01 17:00:00 UTC) and runs at 10× speed
+4. The clock starts at liftoff at the next ISS pass and runs in realtime(adjustible)
    until T+540 s. Use the Cesium timeline to scrub.
-5. Use the overlay buttons to move the camera between the rocket, the LEO
-   tracker, TDRS East, MILA, and Bermuda.
+5. Use the overlay buttons to move the camera between the rocket, the ISS, the TDRS Relay
+   MILA, and Bermuda. MILA nd Bermuda show the acent from ground view pointed at the rocket
+   and following it.
+6. Use the slider in the page to change the launch azimuth(30° to 120°), change the liftoff from
+   the calculate one 12hrs each way, set the groung elevation mask (0° to 20°), and choose the 
+   amount satellites. **Reset Scenerio** restore everything back to when the application was
+   first loading. 
 6. Read the live block for T+ time, altitude, downrange distance, and each link's
    status and range.
 7. Read the Ascent access report table for the quantitative results below.
@@ -152,14 +163,14 @@ To try other scenarios, edit `AZ`, `H`, `D`, `DUR`, the `LEO` object, or the
 ## Results
 
 Access report for the baseline scenario (1 s time step, 5° ground elevation
-mask, 2,000 km LEO sensor range):
+mask, 2,000 km ISS sensor range):
 
 | Asset | AOS (s) | LOS (s) | Time in view (s) | Max range (km) |
 |---|---|---|---|---|
 | MILA (Merritt Island) | 25 | 501 | 477 | 1,167 |
 | Bermuda | 416 | 540 | 125 | 1,074 |
-| TDRS East (GEO 41°W) | dependent on run
-| LEO tracker (550 km) | dependent on run
+| TDRS East (GEO 41°W) dependent on run
+| LEO tracker (550 km) dependent on run
 
 At least one asset sees the vehicle for the entirity of the ascent of the ascent.
 
@@ -175,7 +186,7 @@ These results lead to four findings.
    whole ascent, but its slant range is about 38,000 km, roughly 33 times
    MILA's maximum range. That means far lower received signal strength for the
    same transmitter.
-4. A single LEO tracking satellite coverage is short. Even on a head-on pass over the pad
+4. The ISS tracking satellite coverage is short. Even on a head-on pass over the pad
    at T+300 s, the LEO tracker is in range for 406 s, and its link is limited by
    the 2,000 km sensor range, not by Earth blockage. This means that any kind of comprehessive
    coverage of a launch by satellites in Leo, would need multiple. This is why cosntallaitons
@@ -193,18 +204,16 @@ These results lead to four findings.
   settings, camera methods, and polyline materials.
 - Ansys STK Access reports, which the access table here is modeled on.
 - AOE 5984 notes and Homework Pyhton codeson reference frames (TEME/ECI to ECEF}.
+- [CelesTrak GP data formats](https://celestrak.org/NORAD/documentation/gp-data-formats.php)
+  and [satellite.js](https://github.com/shashwatak/satellite-js) for orbital
+  data and SGP4 propagation.
 
-Cesium's tutorials show how to animate a moving object. This project adds a
-quantitative visibility model on top: Earth-blockage and elevation-mask tests,
-inertial-to-fixed propagation of a tracking satellite, and an automatically
-generated access report tied to the same functions that drive the live scene.
-The visualization of launch-tracking handovers between ground and space-based
-assets is not covered by any Cesium tutorial.
 
 ## Conclusion
 
 The cesium application shows that launch tracking coverage depends on a mix
 of assets. Ground stations miss liftoff and need overlapping handovers, GEO relay
-covers everything but at long range, and a single LEO tracker covers only part
+covers everything but at long range, and a single LEO tracker such as the IIS covers only part
 of the ascent. It inlcudeds the intgration of the Celesttrack API and SGP4 
-Propogation. A live access repot is calcuted. Next steps include:
+Propogation. A live access report is calculated and shows how different assets give different
+importantance through a rocket's launch.
