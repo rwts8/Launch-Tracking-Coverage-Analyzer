@@ -13,9 +13,7 @@ to each tracking device is shown, from green when the link is close, to yellow w
 when the link is blocked. An access report page is shown on screen as computes live 
 as the software runs. 
 
-To see an example of the Project you go to Github to see 
-screenshots: https://github.com/rwts8/Launch-Tracking-Coverage-Analyzer
-or watch a video example: https://youtu.be/rgujnZiROFw
+Watch a video example of the application here: https://youtu.be/rgujnZiROFw
 
 ## Motivation and Goals
 
