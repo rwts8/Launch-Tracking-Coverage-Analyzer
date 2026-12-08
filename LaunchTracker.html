@@ -1,0 +1,370 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Launch Tracking Coverage Analyzer</title>
+    <script src="https://cesium.com/downloads/cesiumjs/releases/1.133/Build/Cesium/Cesium.js"></script>
+    <link href="https://cesium.com/downloads/cesiumjs/releases/1.133/Build/Cesium/Widgets/widgets.css" rel="stylesheet">
+    <style>
+      .overlay {
+        position: absolute;
+        top: 8px;
+        left: 8px;
+        background: rgba(0,0,0,0.5);
+        color: #ffffff;
+        padding: 6px 8px;
+        border-radius: 6px;
+        font-family: sans-serif;
+        z-index: 2;
+        font-size: 11px;
+        width: 250px;
+        max-height: calc(100% - 170px);   /* stay clear of the clock and timeline widgets */
+        overflow-y: auto;
+      }
+      .overlay summary { cursor: pointer; font-weight: bold; margin-top: 4px; }
+      .overlay > details > summary { font-size: 12px; margin-top: 0; }
+      #views { display: grid; grid-template-columns: 1fr 1fr; gap: 2px; margin-top: 2px; }
+      .overlay button { width: 100%; padding: 1px 2px; font-size: 10px; cursor: pointer; }
+      #sliders > button { margin-top: 4px; }
+      .overlay label { display: block; margin-top: 3px; }
+      .overlay input[type=range] { display: block; width: 100%; margin: 1px 0; }
+      .legend-bar { display: inline-block; width: 70px; height: 8px; vertical-align: middle;
+        background: linear-gradient(to right, lime, yellow); }
+      .overlay table { border-collapse: collapse; margin-top: 2px; }
+      .overlay td, .overlay th { padding: 0 6px 0 0; text-align: left; }
+      html, body, #cesiumContainer {
+        width: 100%; height: 100%; margin: 0; padding: 0; overflow: hidden;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="cesiumContainer"></div>
+    <!-- Each section folds; click the title to fold the whole panel -->
+    <div class="overlay">
+      <details open>
+        <summary>Launch Tracking Coverage Analyzer</summary>
+        LC-39A ascent with ground and space-based tracking<br>
+        Written by Ryan Washington<br>
+        <div id="warnings"></div>
+        <div id="status">Loading orbital data from CelesTrak…</div>
+        <div>Links: 10 km <span class="legend-bar"></span> 40,000 km, <span style="color:#f66">red</span> = blocked</div>
+        <details open><summary>Scenario</summary><div id="sliders"></div></details>
+        <details open><summary>Camera</summary><div id="views"></div></details>
+        <details><summary>Live link status</summary><div id="live"></div></details>
+        <details open><summary>Ascent access report</summary><div id="report"></div></details>
+      </details>
+    </div>
+    <script type="module">
+      // Input own access token below
+      Cesium.Ion.defaultAccessToken = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJub25jZSI6Ikw4eUtUVm9rdmVMVnhfelEiLCJqdGkiOiJjZjMyZGEyYS04MzViLTRlOGMtOTU4Mi0yY2YzMDkzYzhhM2EiLCJpZCI6NDk0NTc0LCJpc3MiOiJodHRwczovL2FwaS5jZXNpdW0uY29tIiwiYXVkIjoidW5kZWZpbmVkX2RlZmF1bHQiLCJpYXQiOjE3ODk0MTU4NDJ9.8KQSFOY7jT5NZFdcvHXwpDqbby01FSjJeOxUijgJEZU';
+      const terrain = Cesium.Terrain.fromWorldTerrain();   // Cesium World Terrain (ion asset 1)
+      const viewer = new Cesium.Viewer("cesiumContainer", {
+        shouldAnimate: true,
+        navigationInstructionsInitiallyVisible: false,
+        terrain
+      });
+      // Day/night lighting is off: liftoff follows the ISS pass
+      viewer.scene.globe.enableLighting = false;
+      // error handling 
+      const warn = msg => document.getElementById("warnings").insertAdjacentHTML("beforeend", `⚠️ ${msg}<br>`);
+      if (Cesium.Ion.defaultAccessToken.includes("YOUR ACCESS TOKEN")) warn("Paste your Cesium ion access token into midterm.html. The globe imagery and terrain need it.");
+      terrain.errorEvent.addEventListener(e => warn(`Terrain did not load (${e?.message ?? e}). Check the ion token.`));
+      viewer.imageryLayers.get(0)?.errorEvent.addEventListener(e => warn(`Globe imagery did not load (${e?.message ?? e}). Check the ion token.`));
+      if (location.protocol === "file:") warn("Opened as a file: start a local server (python3 -m http.server) so the 3D models load.");
+      const C3 = Cesium.Cartesian3, JD = Cesium.JulianDate, d2r = Cesium.Math.toRadians;
+
+      // Hard coded mission data
+      const DUR = 540;                                     // ascent to insertion [s]
+      const PAD = { lat: 28.6084, lon: -80.6043 };         // LC-39A
+      const H = 210e3, D = 1400e3;                         // insertion altitude, downrange
+
+      const cfg = { azDeg: 45, t0OffsetMin: 0, maskDeg: 5, nSats: 0 };
+      const RE = 6371e3, RAD = Cesium.Ellipsoid.WGS84.radii;
+      const PAD_POS = C3.fromDegrees(PAD.lon, PAD.lat);
+      const notes = [];                                    // data-source messages shown in the overlay
+
+      // satellite.js (SGP4), loaded dynamically so a CDN failure disables satellites but not the globe.
+      const SATJS = "https://cdn.jsdelivr.net/npm/satellite.js@7.2.0/dist";
+      let json2satrec, propagate;
+      try {
+        ({ json2satrec } = await import(`${SATJS}/io.js`));
+        ({ propagate } = await import(`${SATJS}/propagation.js`));
+      } catch (e) { notes.push(`satellite.js did not load (${e.message}), so satellites are off`); }
+
+      // Pulling real data from Celestrack
+      const SAT_QUERIES = [
+        { query: "CATNR=25544", rangeKm: 2000, path: true },               // ISS as a LEO observer
+        { query: "GROUP=tdrss", rangeKm: Infinity, path: false,             // NASA Space Network relays,
+          keep: q => !!q && elevationDeg(PAD_POS, q) >= 5 },                // only those that can see the Cape
+      ];
+
+      // so cache each query for 2 h
+      async function loadOMM(query) {
+        const key = `omm:${query}`, url = `https://celestrak.org/NORAD/elements/gp.php?${query}&FORMAT=json`;
+        let cached = null;
+        try { cached = JSON.parse(localStorage.getItem(key)); } catch { /* storage unavailable */ }
+        if (cached && Date.now() - cached.time < 2 * 3600e3) return cached.data;
+        try {
+          const res = await fetch(url);
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const data = await res.json();                   // invalid query returns plain text -> throws
+          try { localStorage.setItem(key, JSON.stringify({ time: Date.now(), data })); } catch { }
+          return data;
+        } catch (e) {
+          if (cached) { notes.push(`${query}: CelesTrak failed (${e.message}), using cached data`); return cached.data; }
+          notes.push(`${query}: could not load (${e.message})`); return [];
+        }
+      }
+
+      // using SGP4
+      function satFromOMM(omm, cfg) {
+        const rec = json2satrec(omm);
+        const posAt = date => {
+          const r = propagate(rec, JD.toDate(date))?.position;
+          if (!r) return undefined;                        // SGP4 error (e.g. decayed object)
+          return Cesium.Matrix3.multiplyByVector(Cesium.Transforms.computeTemeToPseudoFixedMatrix(date),
+            new C3(r.x * 1e3, r.y * 1e3, r.z * 1e3), new C3());
+        };
+        return { ...cfg, name: omm.OBJECT_NAME, id: omm.NORAD_CAT_ID, kind: "sat", epoch: omm.EPOCH, posAt };
+      }
+
+      // setting launch window
+      function nextPass(sat, start) {
+        let best = { d: Infinity, s: 0 };
+        for (let s = 0; s < 86400; s += 30) {
+          const p = sat.posAt(JD.addSeconds(start, s, new JD())), p2 = sat.posAt(JD.addSeconds(start, s + 1, new JD()));
+          if (!p || !p2 || p2.z <= p.z) continue;          // northbound only, same direction as the ascent
+          const d = C3.distance(p, PAD_POS);
+          if (d < best.d) best = { d, s };
+        }
+        return JD.addSeconds(start, best.s - 300, new JD());
+      }
+
+      const sats = !json2satrec ? [] : (await Promise.all(SAT_QUERIES.map(async cfg => (await loadOMM(cfg.query)).map(o => {
+        try { return satFromOMM(o, cfg); } catch (e) { notes.push(`${o.OBJECT_NAME}: bad elements (${e.message})`); }
+      })))).flat().filter(Boolean);
+      const iss = sats.find(s => s.id === 25544);
+      const t0Param = new URLSearchParams(globalThis.location?.search ?? "").get("t0");   // e.g. ?t0=2026-12-05T17:00:00Z
+      const BASE_T0 = t0Param ? JD.fromIso8601(t0Param) : iss ? nextPass(iss, JD.now()) : JD.now();
+      let T0 = BASE_T0;                                    // liftoff = launch window + slider offset
+      const at = t => JD.addSeconds(T0, t, new JD());
+
+      // Ascent Model
+      function rocketAt(t) {
+        const s = Cesium.Math.clamp(t / DUR, 0, 1), dl = D * s ** 3 / RE, AZ = d2r(cfg.azDeg);
+        const la1 = d2r(PAD.lat), lo1 = d2r(PAD.lon);
+        const la2 = Math.asin(Math.sin(la1) * Math.cos(dl) + Math.cos(la1) * Math.sin(dl) * Math.cos(AZ));
+        const lo2 = lo1 + Math.atan2(Math.sin(AZ) * Math.sin(dl) * Math.cos(la1), Math.cos(dl) - Math.sin(la1) * Math.sin(la2));
+        return C3.fromRadians(lo2, la2, H * (3 * s ** 2 - 2 * s ** 3));
+      }
+
+      // Line of sigt and making sure earth doe not block it
+      function clearLOS(a, b) {
+        const A = new C3(a.x / RAD.x, a.y / RAD.y, a.z / RAD.z), B = new C3(b.x / RAD.x, b.y / RAD.y, b.z / RAD.z);
+        const AB = C3.subtract(B, A, new C3()), k = Cesium.Math.clamp(-C3.dot(A, AB) / C3.magnitudeSquared(AB), 0, 1);
+        return C3.magnitude(C3.add(A, C3.multiplyByScalar(AB, k, AB), AB)) >= 0.9999;
+      }
+      function elevationDeg(site, p) {
+        const up = Cesium.Ellipsoid.WGS84.geodeticSurfaceNormal(site, new C3());
+        return Cesium.Math.toDegrees(Math.asin(C3.dot(up, C3.normalize(C3.subtract(p, site, new C3()), new C3()))));
+      }
+      const station = (name, lat, lon) => {
+        const pos = C3.fromDegrees(lon, lat);
+        return { name, kind: "station", at: () => pos, ok: p => elevationDeg(pos, p) >= cfg.maskDeg };
+      };
+	  // Ground sation
+      const STATIONS = [station("MILA (Merritt Island)", 28.5081, -80.6931), station("Bermuda", 32.3513, -64.6584)];
+      //the LEO observer (ISS), then relays by elevation above the pad
+      const elFromPad = a => { const q = a.at(0); return q ? elevationDeg(PAD_POS, q) : -90; };
+      const TRACKERS = sats.map(s => ({ ...s, at: t => s.posAt(at(t)),
+          ok: (p, q) => !!q && clearLOS(p, q) && C3.distance(p, q) <= s.rangeKm * 1e3 }))
+        .filter(a => !a.keep || a.keep(a.at(0)))
+        .sort((a, b) => (b.path ? 1 : 0) - (a.path ? 1 : 0) || elFromPad(b) - elFromPad(a));
+      cfg.nSats = TRACKERS.length;
+      let ASSETS;
+      // Apply cfg: move liftoff and pick the first nSats trackers
+      function applyCfg() {
+        T0 = JD.addSeconds(BASE_T0, 60 * cfg.t0OffsetMin, new JD());
+        ASSETS = [...STATIONS, ...TRACKERS.slice(0, cfg.nSats)];
+      }
+      applyCfg();
+
+      // Access report, 1 s steps over the ascent
+      function accessReport() {
+        const rows = ASSETS.map(a => ({ name: a.name, aos: null, los: null, maxKm: 0, secs: 0 }));
+        let covered = 0;
+        for (let t = 0; t <= DUR; t++) {
+          const p = rocketAt(t); let any = false;
+          ASSETS.forEach((a, i) => {
+            const q = a.at(t), r = rows[i];
+            if (!a.ok(p, q)) return;
+            any = true; r.secs++; r.aos ??= t; r.los = t;
+            r.maxKm = Math.max(r.maxKm, C3.distance(p, q) / 1e3);
+          });
+          if (any) covered++;
+        }
+        return { rows, coveragePct: 100 * covered / (DUR + 1) };
+      }
+      // ===== END MISSION MODEL =====
+
+      // Data Status
+      const ageDays = a => JD.daysDifference(T0, JD.fromDate(new Date(a.epoch.endsWith("Z") ? a.epoch : a.epoch + "Z")));
+      const windowName = t0Param ? "the ?t0= time" : iss ? "the next ISS in-plane pass" : "page load";
+      function showStatus() {
+        document.getElementById("status").innerHTML =
+          `Orbital data: CelesTrak, ${sats.length} satellites, elements ${TRACKERS.map(a => Math.abs(ageDays(a))).reduce((m, x) => Math.max(m, x), 0).toFixed(1)} days old at most` +
+          notes.map(n => `<br>⚠️ ${n}`).join("");
+      }
+
+      // Clock
+      const tNow = () => JD.secondsDifference(viewer.clock.currentTime, T0);
+      function setClock(tRel) {   // keep the same T+ time when liftoff moves
+        Object.assign(viewer.clock, { startTime: T0.clone(), stopTime: at(DUR), currentTime: at(Cesium.Math.clamp(tRel, 0, DUR)),
+          clockRange: Cesium.ClockRange.LOOP_STOP, multiplier: 1 });
+        viewer.timeline.zoomTo(T0, at(DUR));
+      }
+      const sampled = (f, dt) => {
+        const prop = new Cesium.SampledPositionProperty();
+        for (let t = 0; t <= DUR; t += dt) { const q = f(t); if (q) prop.addSample(at(t), q); }
+        prop.setInterpolationOptions({ interpolationDegree: 5, interpolationAlgorithm: Cesium.LagrangePolynomialApproximation });
+        return prop;
+      };
+      const label = text => ({ text, font: "12px sans-serif", pixelOffset: new Cesium.Cartesian2(0, -30),
+        showBackground: true, scale: 0.9 });
+
+      // ---- Entities: models, paths, labels, polylines ----
+      const rocket = viewer.entities.add({
+        name: "Rocket", model: { uri: "models/rocket.glb", minimumPixelSize: 48 },
+        path: { leadTime: 0, trailTime: DUR, width: 4, resolution: 1,
+          material: new Cesium.PolylineGlowMaterialProperty({ color: Cesium.Color.ORANGE, glowPower: 0.25 }) },
+        label: label("Rocket"),
+      });
+		// Chaning link color based on distance 
+      const LINK_KM = [10, 40000];
+      function linkColor(p, q, ok, result = new Cesium.Color()) {
+        if (!ok) return Cesium.Color.RED.withAlpha(0.3, result);
+        const f = Cesium.Math.clamp(Math.log10(C3.distance(p, q) / 1e3 / LINK_KM[0]) / Math.log10(LINK_KM[1] / LINK_KM[0]), 0, 1);
+        return Cesium.Color.lerp(Cesium.Color.LIME, Cesium.Color.YELLOW, f, result);
+      }
+      const assetLayer = new Cesium.CustomDataSource("assets");
+      viewer.dataSources.add(assetLayer);
+      let leo, geo;
+      function buildScene() {
+        rocket.position = sampled(rocketAt, 2);
+        rocket.orientation = new Cesium.VelocityOrientationProperty(rocket.position);
+        if (viewer.trackedEntity && viewer.trackedEntity !== rocket) viewer.trackedEntity = undefined;
+        assetLayer.entities.removeAll();
+        const ents = ASSETS.map(a => {
+          const isStation = a.kind === "station";
+          const ent = assetLayer.entities.add({
+            name: a.name, position: isStation ? a.at() : sampled(a.at, 20),   // satellites: SGP4 samples every 20 s
+            model: { uri: isStation ? "models/groundstation.glb" : "models/satellite.glb", minimumPixelSize: 40,
+              heightReference: isStation ? Cesium.HeightReference.CLAMP_TO_GROUND : Cesium.HeightReference.NONE },
+            path: a.path ? { leadTime: DUR, trailTime: DUR, width: 1, material: Cesium.Color.CYAN } : undefined,
+            label: label(a.name),
+          });
+          // updating link color
+          assetLayer.entities.add({ polyline: {
+            positions: new Cesium.CallbackProperty(() => { const q = a.at(tNow()); return q ? [rocketAt(tNow()), q] : []; }, false),
+            arcType: Cesium.ArcType.NONE, width: 2,
+            material: new Cesium.ColorMaterialProperty(new Cesium.CallbackProperty((time, result) => {
+              const p = rocketAt(tNow()), q = a.at(tNow());
+              return linkColor(p, q, a.ok(p, q), result);
+            }, false)),
+          } });
+          return ent;
+        });
+        const firstEnt = f => ents[ASSETS.findIndex(f)];
+        leo = firstEnt(a => a.path); geo = firstEnt(a => a.kind === "sat" && !a.path);
+        views["LEO observer (viewer.flyTo)"].btn.disabled = !leo;
+        views["TDRS relay (viewer.zoomTo)"].btn.disabled = !geo;
+      }
+
+      // different  Camera controls for the different objects
+      let follow = null;                                   // per-frame camera update, or null
+      viewer.scene.preRender.addEventListener(() => follow?.());
+      const eyeAt = st => { const c = Cesium.Cartographic.fromCartesian(st.at()); return C3.fromRadians(c.longitude, c.latitude, 30); };
+      const lookAtRocket = st => () => {                   // lookAt: offset from the rocket, in the rocket's ENU frame
+        const rp = rocketAt(tNow());
+        const toEnu = Cesium.Matrix4.inverseTransformation(Cesium.Transforms.eastNorthUpToFixedFrame(rp), new Cesium.Matrix4());
+        viewer.camera.lookAt(rp, Cesium.Matrix4.multiplyByPointAsVector(toEnu, C3.subtract(eyeAt(st), rp, new C3()), new C3()));
+      };
+      const setViewAtRocket = st => () => {                // setView: camera at the station, direction = line of sight
+        const eye = eyeAt(st), direction = C3.normalize(C3.subtract(rocketAt(tNow()), eye, new C3()), new C3());
+        const right = C3.normalize(C3.cross(direction, Cesium.Ellipsoid.WGS84.geodeticSurfaceNormal(eye, new C3()), new C3()), new C3());
+        viewer.camera.setView({ destination: eye, orientation: { direction, up: C3.cross(right, direction, new C3()) } });
+      };
+      const views = {
+        "Track rocket (trackedEntity)": { go: () => { viewer.trackedEntity = rocket; } },
+        "LEO observer (viewer.flyTo)": { go: () => viewer.flyTo(leo, { offset: new Cesium.HeadingPitchRange(0, -0.4, 1.5e6) }) },
+        "TDRS relay (viewer.zoomTo)": { go: () => viewer.zoomTo(geo, new Cesium.HeadingPitchRange(0, -Cesium.Math.PI_OVER_TWO, 2e7)) },
+        "MILA view (camera.lookAt)": { go: () => { follow = lookAtRocket(STATIONS[0]); } },
+        "Bermuda view (camera.setView)": { go: () => { follow = setViewAtRocket(STATIONS[1]); } },
+      };
+      for (const [name, v] of Object.entries(views)) {
+        v.btn = document.createElement("button"); v.btn.textContent = name;
+        v.btn.onclick = () => { follow = null; viewer.trackedEntity = undefined; viewer.camera.lookAtTransform(Cesium.Matrix4.IDENTITY); v.go(); };
+        document.getElementById("views").appendChild(v.btn);
+      }
+
+      // Live readout and acess report
+      const live = document.getElementById("live");
+      viewer.clock.onTick.addEventListener(() => {
+        const t = tNow(), p = rocketAt(t), c = Cesium.Cartographic.fromCartesian(p);
+        const downKm = C3.distance(PAD_POS, C3.fromRadians(c.longitude, c.latitude)) / 1e3;
+        live.innerHTML = `T+${t.toFixed(0)} s &nbsp; alt ${(c.height / 1e3).toFixed(1)} km &nbsp; downrange ${downKm.toFixed(0)} km<br>` +
+          ASSETS.map(a => { const q = a.at(t);
+            return `${a.ok(p, q) ? "🟢" : "🔴"} ${a.name}: ${q ? (C3.distance(p, q) / 1e3).toFixed(0) : "–"} km`; }).join("<br>");
+      });
+      function showReport() {
+        const rep = accessReport();
+        document.getElementById("report").innerHTML = `<table><tr><th>Asset</th><th>AOS</th><th>LOS</th><th>Max km</th></tr>` +
+          rep.rows.map(r => `<tr><td>${r.name}</td><td>${r.aos ?? "–"}</td><td>${r.los ?? "–"}</td><td>${r.maxKm.toFixed(0)}</td></tr>`).join("") +
+          `</table>Times in s after liftoff. Coverage by at least one asset: ${rep.coveragePct.toFixed(1)}%`;
+        return rep;
+      }
+
+      // ---- Scenario sliders: every change re-runs the model, rebuilds the scene and the report ----
+      const SLIDERS = [
+        { key: "azDeg", label: "Launch azimuth", min: 30, max: 120, step: 1, fmt: v => `${v}°` },
+        { key: "t0OffsetMin", label: "Liftoff time", min: -720, max: 720, step: 5,
+          fmt: v => `${JD.toIso8601(T0, 0)} (${v >= 0 ? "+" : ""}${v} min from ${windowName})` },
+        { key: "maskDeg", label: "Ground elevation mask", min: 0, max: 20, step: 1, fmt: v => `${v}°` },
+        { key: "nSats", label: "Tracking satellites", min: 0, max: TRACKERS.length, step: 1,
+          fmt: v => `${v} of ${TRACKERS.length}` },
+      ];
+      const DEFAULTS = { ...cfg };
+      function applyScenario(tRel = tNow()) {   // tRel: T+ time to show after the change
+        SLIDERS.forEach(s => { cfg[s.key] = +s.input.value; });
+        applyCfg(); buildScene(); setClock(tRel); showStatus(); showReport();
+        SLIDERS.forEach(s => { s.out.textContent = s.fmt(cfg[s.key]); });
+      }
+      for (const s of SLIDERS) {
+        const row = document.createElement("label");
+        row.innerHTML = `${s.label}: <span></span><input type="range" min="${s.min}" max="${s.max}" step="${s.step}">`;
+        [s.out, s.input] = [row.querySelector("span"), row.querySelector("input")];
+        s.input.value = cfg[s.key];
+        s.input.addEventListener("input", () => applyScenario());
+        document.getElementById("sliders").appendChild(row);
+      }
+      const reset = document.createElement("button"); reset.textContent = "Reset scenario";
+      // Reset = defaults, back to liftoff, playing, camera on the rocket
+      reset.onclick = () => {
+        SLIDERS.forEach(s => { s.input.value = DEFAULTS[s.key]; });
+        applyScenario(0);
+        follow = null;
+        viewer.clock.shouldAnimate = true;
+        viewer.trackedEntity = undefined;
+        viewer.camera.lookAtTransform(Cesium.Matrix4.IDENTITY);
+        viewer.trackedEntity = rocket;
+      };
+      document.getElementById("sliders").appendChild(reset);
+
+      viewer.clock.currentTime = T0.clone();
+      applyScenario();
+      console.table(accessReport().rows);
+      viewer.trackedEntity = rocket;
+    </script>
+  </body>
+</html>
