@@ -1,5 +1,4 @@
 # Launch-Tracking-Coverage-Analyzer
-# Launch Tracking Coverage Analyzer
 
 Author: Ryan Washington · VT AOE 5984 CesiumJS Midterm
 
