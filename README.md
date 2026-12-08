@@ -10,7 +10,7 @@ second, with tracking assets can see the vehicle. The software models 2 grounds
 and multiple real satellites integrated through API from CelestTrack. Satellites
 are propegates using SGP4 of the current orbital elements. The link 
 to each tracking device is shown, from green when the link is close, to yellow when far, and red 
-when the link is blocked. An access report page is shown on screen as computes live 
+when the link is blocked. An access report page is shown on screen as computes live  
 as the software runs. 
 
 Watch a video example of the application here: https://youtu.be/rgujnZiROFw
@@ -214,4 +214,12 @@ of assets. Ground stations miss liftoff and need overlapping handovers, GEO rela
 covers everything but at long range, and a single LEO tracker such as the IIS covers only part
 of the ascent. It inlcudeds the intgration of the Celesttrack API and SGP4 
 Propogation. A live access report is calculated and shows how different assets give different
-importantance through a rocket's launch.
+importance through a rocket's launch. For next steps: 
+-**Link Budgets and Coverage Footprint**: Add in a link budget so the report can give more than 
+  just simple visibilty and singal strength based on pure distance. Be able to see the coverage 
+  footprint, to make the gaps between diffent object more visible. Adding a way to export this 
+  more complex acess report as a csv file as well.
+-**More Advnace Launch and Options**: Replace the kinematics style of launch with actual launch trajectories
+  from real mission, pulled from csv/CZLM files, or API inegrated as well. WIth this add the ability to 
+  change lauch sites, and recalcualte optimal launch window based on these new locations. 
+-**Terrian Mask** Add in a terrian mask, rather than using the approxiamted ellipse and terrian slider.
